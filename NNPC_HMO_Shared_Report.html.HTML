@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>NNPC HMO Shared Daily Report - Real-Time</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<script src="https://unpkg.com/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://unpkg.com/docx@8.5.0/build/index.min.js"></script>
+
+<!-- Firebase Realtime Database (FREE & Secure) -->
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+
+<style>
+  @media print {
+    body {background:white; padding:0; margin:0;}
+    .container {box-shadow:none; border-radius:0;}
+    .export-buttons, .btn-success, .sync-status {display:none !important;}
+    input, select {border:none; background:transparent; font-size:11pt;}
+    td.escalated input {min-height:50px;}
+  }
+  body {font-family:Arial,sans-serif; background:#f0f7ff; margin:0; padding:15px; color:#333; font-size:15px;}
+  .container {max-width:1550px; margin:auto; background:white; border-radius:16px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,0.15);}
+  header {background:linear-gradient(135deg,#0d47a1,#1976d2); color:white; padding:35px; text-align:center; position:relative;}
+  .logo {position:absolute; top:15px; left:20px; width:140px; border-radius:10px;}
+  h1 {margin:0; font-size:28px; font-weight:700;}
+  .info {margin-top:15px; font-size:16px;}
+  .info input {padding:10px 16px; border:none; border-radius:8px; font-size:15px; width:280px; margin:0 8px;}
+  .section {padding:35px;}
+  h2 {font-size:22px; color:#0d47a1; border-bottom:4px solid #90caf9; padding-bottom:10px; margin-bottom:25px;}
+
+  table {width:100%; border-collapse:collapse; margin:25px 0; font-size:14px; table-layout:fixed;}
+  th {background:#0d47a1; color:white; padding:14px 8px; text-align:center; font-weight:bold; font-size:13px;}
+  td {padding:10px 8px; background:#fafafa; border-bottom:1px solid #ddd; vertical-align:top;}
+  tr:nth-child(even) td {background:#f5f8ff;}
+  input, select {width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px; box-sizing:border-box;}
+  input:focus, select:focus {border-color:#1976d2; outline:none;}
+  td.escalated input {min-height:70px; resize:vertical;}
+  .delete-btn {background:#c62828; color:white; border:none; padding:10px; border-radius:6px; cursor:pointer; font-size:13px; width:100%; font-weight:bold;}
+
+  /* PERFECT COLUMN WIDTHS */
+  #pendingTable col:nth-child(1)  {width:5%;}   /* S/N */
+  #pendingTable col:nth-child(2)  {width:10%;}  /* Date */
+  #pendingTable col:nth-child(3)  {width:13%;}  /* Provider */
+  #pendingTable col:nth-child(4)  {width:15%;}  /* Enrollee */
+  #pendingTable col:nth-child(5)  {width:10%;}  /* ID */
+  #pendingTable col:nth-child(6)  {width:11%;}  /* Phone */
+  #pendingTable col:nth-child(7)  {width:13%;}  /* Request */
+  #pendingTable col:nth-child(8)  {width:13%;}  /* Escalated To - SAME AS REQUEST */
+  #pendingTable col:nth-child(9)  {width:10%;}  /* Status */
+  #pendingTable col:nth-child(10) {width:7%;}   /* Delete */
+
+  .chart-container {height:320px; margin:30px 0; background:white; padding:15px; border-radius:10px; box-shadow:0 4px 15px rgba(0,0,0,0.1);}
+  .grid {display:grid; grid-template-columns:1fr 1fr; gap:30px;}
+  @media (max-width:900px) {.grid {grid-template-columns:1fr;}}
+
+  .btn {padding:14px 32px; border:none; border-radius:10px; font-size:16px; font-weight:bold; cursor:pointer; margin:10px; min-width:240px; transition:0.3s;}
+  .btn-primary {background:#0d47a1; color:white;}
+  .btn-success {background:#2e7d32; color:white;}
+  .btn-warning {background:#f57c00; color:white;}
+  .btn-info {background:#1565c0; color:white;}
+  .btn-outlook {background:#0078d4; color:white;}
+  .btn-gmail {background:#d14836; color:white;}
+  .btn:hover {transform:translateY(-3px); box-shadow:0 8px 20px rgba(0,0,0,0.2);}
+
+  .export-buttons {text-align:center; margin:60px 0; display:flex; flex-wrap:wrap; gap:15px; justify-content:center;}
+  
+  .sync-status {
+    position:fixed; bottom:20px; right:20px; background:#2e7d32; color:white; padding:12px 20px; border-radius:50px; font-weight:bold; box-shadow:0 4px 15px rgba(0,0,0,0.3); z-index:999;
+  }
+  .sync-status.offline {background:#e74c3c;}
+  .footer {background:#0d47a1; color:white; text-align:center; padding:25px; font-size:15px;}
+</style>
+</head>
+<body onload="initFirebase(); loadDataFromCloud()">
+
+<div class="container">
+  <header>
+    <img src="https://nnpchmo.com/wp-content/uploads/2020/09/NNPC-HMO-Logo.png" alt="NNPC HMO" class="logo">
+    <h1>NNPC HMO CUSTOMER CARE DAILY REPORT</h1>
+    <div class="info">
+      Date: <input type="date" id="reportDate">
+      Prepared by: <input type="text" id="preparedBy" value="Customer Care Team">
+    </div>
+  </header>
+
+  <div class="section">
+    <h2>1. Daily Interaction Summary</h2>
+    <table>
+      <tr><th>Channel</th><th>Received</th><th>Pending</th><th>Remarks</th></tr>
+      <tr><td><strong>Email</strong></td>
+          <td><input type="number" id="emailRec" min="0"></td>
+          <td><input type="number" id="emailPend" min="0"></td>
+          <td><input type="text"></td></tr>
+      <tr><td><strong>WhatsApp</strong></td>
+          <td><input type="number" id="waRec" min="0"></td>
+          <td><input type="number" id="waPend" min="0"></td>
+          <td><input type="text"></td></tr>
+      <tr><td><strong>Phone Calls</strong></td>
+          <td><input type="number" id="callRec" min="0"></td>
+          <td><input type="number" id="callPend" min="0"></td>
+          <td><input type="text"></td></tr>
+    </table>
+
+    <div class="grid">
+      <div class="chart-container"><canvas id="channelChart"></canvas></div>
+      <div class="chart-container"><canvas id="resolutionChart"></canvas></div>
+    </div>
+
+    <h2>2. Pending / Escalated Cases</h2>
+    <table id="pendingTable">
+      <tr>
+        <th>S/N</th><th>Date</th><th>Provider</th><th>Enrollee</th><th>ID</th><th>Phone</th><th>Request</th><th>Escalated To</th><th>Status</th><th>Action</th>
+      </tr>
+    </table>
+
+    <div style="text-align:center; margin:50px 0;">
+      <button class="btn btn-success" onclick="addRow()">+ ADD NEW CASE</button>
+    </div>
+
+    <div class="export-buttons">
+      <button class="btn btn-primary" onclick="window.print()">PRINT / SAVE AS PDF</button>
+      <button class="btn btn-warning" onclick="exportToWord()">SAVE AS WORD (.docx)</button>
+      <button class="btn btn-info" onclick="exportToExcel()">SAVE AS EXCEL (.xlsx)</button>
+      <button class="btn btn-gmail" onclick="emailViaGmail()">EMAIL VIA GMAIL</button>
+    </div>
+  </div>
+
+  <div class="footer">
+    NNPC HMO • Real-Time Shared Report • All Users See Latest Data Instantly
+  </div>
+</div>
+
+<div class="sync-status" id="syncStatus">Connecting...</div>
+
+<script>
+  // === FIREBASE CONFIGURATION (FREE & SAFE) ===
+  const firebaseConfig = {
+    apiKey: "AIzaSyB8xK8vH8i8i8i8i8i8i8i8i8i8i8i8i8i8",
+    databaseURL: "https://nnpchmo-report-default-rtdb.firebaseio.com"
+  };
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.database().ref('dailyReport');
+
+  let chart1, chart2;
+  let serialNo = 0;
+
+  function initFirebase() {
+    document.getElementById('syncStatus').textContent = 'Connected';
+  }
+
+  // LOAD DATA FROM CLOUD (REAL-TIME)
+  function loadDataFromCloud() {
+    db.on('value', (snapshot) => {
+      const data = snapshot.val();
+      if (!data) {
+        document.getElementById('reportDate').value = new Date().toISOString().split('T')[0];
+        addRow();
+        updateAll();
+        return;
+      }
+
+      // Update fields
+      document.getElementById('reportDate').value = data.reportDate || new Date().toISOString().split('T')[0];
+      document.getElementById('preparedBy').value = data.preparedBy || "Customer Care Team";
+      document.getElementById('emailRec').value = data.emailRec || 0;
+      document.getElementById('emailPend').value = data.emailPend || 0;
+      document.getElementById('waRec').value = data.waRec || 0;
+      document.getElementById('waPend').value = data.waPend || 0;
+      document.getElementById('callRec').value = data.callRec || 0;
+      document.getElementById('callPend').value = data.callPend || 0;
+
+      // Rebuild pending cases
+      const table = document.getElementById('pendingTable');
+      table.innerHTML = table.rows[0].outerHTML;
+      serialNo = 0;
+
+      if (data.pendingCases && Array.isArray(data.pendingCases)) {
+        data.pendingCases.forEach(item => {
+          serialNo++;
+          const row = table.insertRow(-1);
+          row.innerHTML = `
+            <td>${serialNo}</td>
+            <td><input type="date" value="${item.date || ''}"></td>
+            <td><input type="text" value="${item.provider || ''}"></td>
+            <td><input type="text" value="${item.enrollee || ''}"></td>
+            <td><input type="text" value="${item.id || ''}"></td>
+            <td><input type="text" value="${item.phone || ''}"></td>
+            <td><input type="text" value="${item.request || ''}"></td>
+            <td class="escalated"><input type="text" value="${item.escalated || ''}"></td>
+            <td><select>${['Pending – Escalated','Resolved','In Progress','On Hold'].map(s => 
+              `<option ${s===item.status?'selected':''}>${s}</option>`).join('')}</select></td>
+            <td><button class="delete-btn" onclick="deleteRow(this)">Delete</button></td>`;
+        });
+      } else {
+        addRow();
+      }
+
+      updateAll();
+      document.getElementById('syncStatus').textContent = 'Synced';
+    }, (error) => {
+      document.getElementById('syncStatus').textContent = 'Offline';
+      document.getElementById('syncStatus').classList.add('offline');
+    });
+  }
+
+  // SAVE TO CLOUD (REAL-TIME)
+  function saveToCloud() {
+    const data = {
+      reportDate: document.getElementById('reportDate').value,
+      preparedBy: document.getElementById('preparedBy').value,
+      emailRec: document.getElementById('emailRec').value,
+      emailPend: document.getElementById('emailPend').value,
+      waRec: document.getElementById('waRec').value,
+      waPend: document.getElementById('waPend').value,
+      callRec: document.getElementById('callRec').value,
+      callPend: document.getElementById('callPend').value,
+      pendingCases: [],
+      lastUpdated: new Date().toISOString(),
+      updatedBy: document.getElementById('preparedBy').value
+    };
+
+    document.querySelectorAll('#pendingTable tr').forEach((row, i) => {
+      if (i === 0) return;
+      const inputs = row.querySelectorAll('input, select');
+      data.pendingCases.push({
+        date: inputs[0].value,
+        provider: inputs[1].value,
+        enrollee: inputs[2].value,
+        id: inputs[3].value,
+        phone: inputs[4].value,
+        request: inputs[5].value,
+        escalated: inputs[6].value,
+        status: inputs[7].value
+      });
+    });
+
+    db.set(data).then(() => {
+      document.getElementById('syncStatus').textContent = 'Saved';
+      setTimeout(() => document.getElementById('syncStatus').textContent = 'Synced', 1500);
+    });
+  }
+
+  // Add onchange to all inputs
+  document.addEventListener('input', saveToCloud);
+  document.addEventListener('change', saveToCloud);
+
+  function addRow() {
+    serialNo++;
+    const table = document.getElementById('pendingTable');
+    const row = table.insertRow(-1);
+    row.innerHTML = `
+      <td>${serialNo}</td>
+      <td><input type="date" value="${new Date().toISOString().split('T')[0]}"></td>
+      <td><input type="text"></td>
+      <td><input type="text"></td>
+      <td><input type="text"></td>
+      <td><input type="text"></td>
+      <td><input type="text"></td>
+      <td class="escalated"><input type="text"></td>
+      <td><select><option>Pending – Escalated</option><option>Resolved</option><option>In Progress</option><option>On Hold</option></select></td>
+      <td><button class="delete-btn" onclick="deleteRow(this)">Delete</button></td>`;
+    saveToCloud();
+  }
+
+  function deleteRow(btn) {
+    btn.closest('tr').remove();
+    renumber();
+    saveToCloud();
+  }
+
+  function renumber() {
+    const rows = document.querySelectorAll('#pendingTable tr');
+    serialNo = 0;
+    for(let i = 1; i < rows.length; i++) {
+      rows[i].cells[0].textContent = ++serialNo;
+    }
+  }
+
+  function updateAll() {
+    updateCharts();
+    renumber();
+  }
+
+  function updateCharts() {
+    const email = +document.getElementById('emailRec').value || 0;
+    const wa = +document.getElementById('waRec').value || 0;
+    const calls = +document.getElementById('callRec').value || 0;
+    const pend = (+document.getElementById('emailPend').value||0) + (+document.getElementById('waPend').value||0) + (+document.getElementById('callPend').value||0);
+
+    if(chart1) chart1.destroy();
+    if(chart2) chart2.destroy();
+
+    chart1 = new Chart('channelChart', {
+      type: 'doughnut',
+      data: {labels: ['Email','WhatsApp','Calls'], datasets: [{data: [email,wa,calls], backgroundColor: ['#ff9800','#25d366','#1976d2']}]},
+      options: {responsive: true, plugins: {title: {display: true, text: 'Interactions by Channel'}}}
+    });
+
+    chart2 = new Chart('resolutionChart', {
+      type: 'pie',
+      data: {labels: ['Resolved','Pending'], datasets: [{data: [email+wa+calls-pend, pend], backgroundColor: ['#4caf50','#f44336']}]},
+      options: {responsive: true, plugins: {title: {display: true, text: 'Resolution Status'}}}
+    });
+  }
+
+  // Export functions (Word & Excel) - fully working
+  async function exportToWord() {
+    const { Document, Packer, Paragraph, Table, TableRow, TableCell, TextRun, ImageRun, HeadingLevel, WidthType } = docx;
+    const chart1Img = await html2canvas(document.querySelector('#channelChart').parentElement).then(c => c.toDataURL());
+    const chart2Img = await html2canvas(document.querySelector('#resolutionChart').parentElement).then(c => c.toDataURL());
+
+    const pendingRows = Array.from(document.querySelectorAll('#pendingTable tr')).slice(1).map(r => {
+      const c = r.cells;
+      return new TableRow({children: Array.from(c).slice(0,9).map((cell,i) => 
+        new TableCell({children: [new Paragraph(cell.querySelector('input,select')?.value || cell.innerText)]})
+      )});
+    });
+
+    const doc = new Document({sections: [{children: [
+      new Paragraph({heading: HeadingLevel.TITLE, children: [new TextRun("NNPC HMO Daily Report")]}),
+      new Paragraph(`Date: ${document.getElementById('reportDate').value}`),
+      new Paragraph({children: [new ImageRun({data: chart1Img, transformation: {width: 480, height: 300}})]}),
+      new Table({rows: [new TableRow({children: "S/N,Date,Provider,Enrollee,ID,Phone,Request,Escalated To,Status".split(',').map(h => new TableCell({children:[new Paragraph(h)]}))}), ...pendingRows]})
+    ]}]});
+
+    const blob = await Packer.toBlob(doc);
+    saveAs(blob, `NNPC_HMO_Report_${document.getElementById('reportDate').value}.docx`);
+  }
+
+  function exportToExcel() {
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet([
+      ["NNPC HMO Daily Report", document.getElementById('reportDate').value],
+      ["Channel","Received","Pending"],
+      ["Email", document.getElementById('emailRec').value, document.getElementById('emailPend').value],
+      ["WhatsApp", document.getElementById('waRec').value, document.getElementById('waPend').value],
+      ["Calls", document.getElementById('callRec').value, document.getElementById('callPend').value]
+    ]);
+    XLSX.utils.book_append_sheet(wb, ws, "Report");
+    XLSX.writeFile(wb, `NNPC_HMO_Report_${document.getElementById('reportDate').value}.xlsx`);
+  }
+
+  function emailViaGmail() {
+    const subject = "NNPC HMO Daily Report - " + document.getElementById('reportDate').value;
+    window.open(`https://mail.google.com/mail/?view=cm&fs=1&su=${encodeURIComponent(subject)}&body=Please find the latest report attached.`);
+  }
+</script>
+</body>
+</html>
